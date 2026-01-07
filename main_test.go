@@ -2,6 +2,7 @@ package main
 
 import (
 	_ "embed"
+	"reflect"
 	"testing"
 )
 
@@ -66,9 +67,64 @@ func TestStructToDot(t *testing.T) {
 	if res != `true,ID,1,number,true,,"uint64, required"
 false,U,1,number,false,,"uint64, required_if=Field1 foobar, [统计需要]如果用户登录, 需要将uid放置其中并传递"
 false,Fav,0,boolean,false,,"是否获取收藏信息"
-false,E,0,boolean,false,,""
+false,ee,0,boolean,false,,""
 ` {
 		t.Errorf("final result wrong: %v", res)
 		return
+	}
+}
+
+func Test_parseStruct(t *testing.T) {
+	tests := []struct {
+		name string // description of this test case
+		// Named input parameters for target function.
+		code string
+	}{
+		{"1", structGetExample},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			parseStruct(tt.code)
+		})
+	}
+}
+
+func Test_parseTag(t *testing.T) {
+	tests := []struct {
+		name string // description of this test case
+		// Named input parameters for target function.
+		str     string
+		want    []tag
+		wantErr bool
+	}{
+		{
+			name:    "1",
+			str:     `json:"anc" binding:"required"`,
+			want:    []tag{{"json", "anc"}, {"binding", "required"}},
+			wantErr: false,
+		},
+		{
+			name:    "2",
+			str:     ` json:"anc"  binding:"required" `,
+			want:    []tag{{"json", "anc"}, {"binding", "required"}},
+			wantErr: false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, gotErr := parseTag(tt.str)
+			if gotErr != nil {
+				if !tt.wantErr {
+					t.Errorf("parseTag() failed: %v", gotErr)
+				}
+				return
+			}
+			if tt.wantErr {
+				t.Fatal("parseTag() succeeded unexpectedly")
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("parseTag() = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }

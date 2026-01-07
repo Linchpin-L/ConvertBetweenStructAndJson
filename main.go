@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"math"
 	"strconv"
 	"strings"
@@ -13,7 +16,7 @@ import (
 
 func main() {
 	fmt.Println("strcut 和 json 互相转换, 直接按回车即可, 将从剪贴板中读取内容并转换")
-	fmt.Println("v 0.3.1")
+	fmt.Println("v 0.3.2")
 	fmt.Println("by linchpin1029@qq.com")
 	var err error
 
@@ -177,7 +180,7 @@ func structToJson(content string) (string, error) {
 		// fmt.Println("->>", o)
 		// 处理每一行
 
-		var remarkReq tagBinding    // 备注: 对参数的要求
+		var remarkReq tagBinding // 备注: 对参数的要求
 		key, typ, def, remark, err := parseLine(line)
 		// fmt.Printf("分析行:%s\n", line)
 		// fmt.Printf("键:%s, 类别:%s, 标识:%s, 备注:%s\n", key, typ, def, remark)
@@ -191,7 +194,7 @@ func structToJson(content string) (string, error) {
 		// 确定字段名
 		var t tagJson
 		if def != "" {
-			t, remarkReq, err = findKeyAndRemark(def)
+			t, remarkReq, _, err = findKeyAndRemark(def)
 			if err != nil {
 				return "", err
 			}
@@ -308,7 +311,7 @@ func structToJson(content string) (string, error) {
 //	typ: 字段类型
 //	def: 标注
 //	remark: 备注. 不含 "//". 去重两端空格.
-func parseLine(line string) (key, typ, def, remark string, err error) {
+func parseLine(line string) (key, typ, tag, remark string, err error) {
 	line = strings.TrimSpace(line)
 	if line == "" {
 		return
@@ -322,8 +325,8 @@ func parseLine(line string) (key, typ, def, remark string, err error) {
 
 	// 找到标注
 	if i, j := strings.Index(line, "`"), strings.LastIndex(line, "`"); j > i && i > -1 {
-		def = line[i : j+1]
-		line = line[:i]
+		tag = line[i : j+1]
+		line = line[:i] // 删除标注
 	}
 
 	// 找到第一个非空字符的空字符
@@ -389,10 +392,10 @@ func (b tagBinding) value() string {
 
 // 解析 tag 并返回 json 和 binding 的内容
 // 没有找到 json 字样时, 返回空
-func findKeyAndRemark(tag1 string) (key tagJson, bindings tagBinding, err error) {
+func findKeyAndRemark(tag1 string) (key tagJson, bindings tagBinding, form string, err error) {
 	tags, err := parseTag(tag1)
 	if err != nil {
-		return tagJson{}, nil, err
+		return tagJson{}, nil, "", err
 	}
 
 	for _, o := range tags {
@@ -407,6 +410,8 @@ func findKeyAndRemark(tag1 string) (key tagJson, bindings tagBinding, err error)
 			} else {
 				key.Key = o.Value
 			}
+		case "form":
+			form = o.Value
 		case "binding":
 			for _, o := range strings.Split(o.Value, ",") {
 				if o == "" {
@@ -422,7 +427,7 @@ func findKeyAndRemark(tag1 string) (key tagJson, bindings tagBinding, err error)
 		}
 	}
 
-	return key, bindings, nil
+	return key, bindings, form, nil
 }
 
 type tag struct {
@@ -470,6 +475,21 @@ func parseTag(str string) ([]tag, error) {
 	}
 
 	return tags, nil
+}
+
+func parseTag2(str string) ([]tag, error) {
+	// 简单的标签解析逻辑
+	// 实际使用时可以使用更复杂的解析
+	res := make([]tag, 0)
+	for _, part := range strings.Fields(str) {
+		if idx := strings.Index(part, ":"); idx != -1 {
+			key := part[:idx]
+			value := strings.Trim(part[idx+1:], `"`)
+			res = append(res, tag{Key: key, Value: value})
+		}
+	}
+
+	return res, nil
 }
 
 // 下划线模式转驼峰式
@@ -551,8 +571,9 @@ func structToDot(content string) (string, error) {
 		}
 
 		// 查询是否必填
+		var form string
 		if def != "" {
-			_, binding, err = findKeyAndRemark(def)
+			_, binding, form, err = findKeyAndRemark(def)
 			if err != nil {
 				return "", err
 			}
@@ -560,6 +581,10 @@ func structToDot(content string) (string, error) {
 			if binding.isRequired() {
 				dt.required = true
 				dt.open = true
+			}
+			// 如果 form 不为空, 那么使用 form 作为参数名
+			if form != "" {
+				dt.name = form
 			}
 		}
 
@@ -665,4 +690,57 @@ func findMatchingBrace(content string, start int) (int, error) {
 		}
 	}
 	return -1, errors.New("no matching closing brace found")
+}
+
+// 未使用的
+func parseStruct(code string) {
+	code = "package temp\n\n" + code // 添加 package 声明以便解析
+
+	fset := token.NewFileSet()
+	node, err := parser.ParseFile(fset, "", code, parser.ParseComments)
+	if err != nil {
+		panic(err)
+	}
+
+	// 遍历AST查找结构体
+	ast.Inspect(node, func(n ast.Node) bool {
+		// 查找类型声明
+		typeSpec, ok := n.(*ast.TypeSpec)
+		if !ok {
+			return true
+		}
+
+		structType, ok := typeSpec.Type.(*ast.StructType)
+		if !ok {
+			return true
+		}
+
+		fmt.Printf("找到结构体: %s\n", typeSpec.Name.Name)
+
+		// 遍历结构体字段
+		for _, field := range structType.Fields.List {
+			if len(field.Names) == 0 {
+				continue
+			}
+
+			fieldName := field.Names[0].Name
+			fmt.Printf("字段: %s\n", fieldName)
+
+			// 提取标签
+			if field.Tag != nil {
+				// 标签值包含引号，需要去除
+				tag := strings.Trim(field.Tag.Value, "`")
+				fmt.Printf("  标签: %s\n", tag)
+
+				// 进一步解析标签键值对
+				tags, err := parseTag(tag)
+				if err != nil {
+					panic(err)
+				}
+				fmt.Println(tags)
+			}
+			fmt.Println()
+		}
+		return true
+	})
 }
